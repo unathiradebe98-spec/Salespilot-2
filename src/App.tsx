@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MotionConfig, motion } from "motion/react";
 import { AuthScreen } from "./components/AuthScreen";
 import { WorkspaceDashboard } from "./components/WorkspaceDashboard";
 import {
@@ -10,6 +11,7 @@ import {
   INITIAL_QUOTES,
 } from "./data/seed";
 import type { UserProfile } from "./types/crm";
+import { VIEW_TRANSITION } from "./utils/motion";
 
 const DEMO_PROFILE: UserProfile = {
   name: "Guest preview",
@@ -32,25 +34,39 @@ function getInitialProfile(): UserProfile | null {
 export default function App() {
   const [profile, setProfile] = useState<UserProfile | null>(getInitialProfile);
 
-  if (!profile) {
-    return (
-      <AuthScreen
-        onAuthenticated={(p) => setProfile(p)}
-        onEnterDemo={() => setProfile(DEMO_PROFILE)}
-      />
-    );
-  }
-
   return (
-    <WorkspaceDashboard
-      profile={profile}
-      initialLeads={INITIAL_LEADS}
-      initialFollowUps={INITIAL_FOLLOW_UPS}
-      initialActivities={INITIAL_ACTIVITIES}
-      initialQuotes={INITIAL_QUOTES}
-      initialProducts={INITIAL_PRODUCTS}
-      initialAutomations={INITIAL_AUTOMATIONS}
-      onSignOut={() => setProfile(null)}
-    />
+    <MotionConfig reducedMotion="user">
+      {!profile ? (
+        <motion.div
+          key="auth"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={VIEW_TRANSITION}
+        >
+          <AuthScreen
+            onAuthenticated={(p) => setProfile(p)}
+            onEnterDemo={() => setProfile(DEMO_PROFILE)}
+          />
+        </motion.div>
+      ) : (
+        <motion.div
+          key="workspace"
+          initial={{ opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={VIEW_TRANSITION}
+        >
+          <WorkspaceDashboard
+            profile={profile}
+            initialLeads={INITIAL_LEADS}
+            initialFollowUps={INITIAL_FOLLOW_UPS}
+            initialActivities={INITIAL_ACTIVITIES}
+            initialQuotes={INITIAL_QUOTES}
+            initialProducts={INITIAL_PRODUCTS}
+            initialAutomations={INITIAL_AUTOMATIONS}
+            onSignOut={() => setProfile(null)}
+          />
+        </motion.div>
+      )}
+    </MotionConfig>
   );
 }

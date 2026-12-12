@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type {
   ActivityItem,
   AutomationRule,
@@ -36,6 +37,7 @@ import {
   paginateItems,
   sortLeads,
 } from "../utils/crm";
+import { POPOVER_TRANSITION, TOAST_TRANSITION, VIEW_TRANSITION } from "../utils/motion";
 import {
   clearWorkspaceState,
   loadWorkspaceState,
@@ -60,9 +62,13 @@ import {
   PrintQuoteModal,
   ProductModal,
   QuoteModal,
+  ShortcutsModal,
 } from "./Modals";
 import { PipelineBoard } from "./PipelineBoard";
+import { SendEmailModal } from "./SendEmailModal";
+import { SmartCombobox, type SmartOption } from "./SmartCombobox";
 import { ToastBanner } from "./ToastBanner";
+import { toSmartTitleCase } from "../utils/smartInput";
 
 interface WorkspaceDashboardProps {
   profile: UserProfile;
@@ -279,9 +285,15 @@ export function WorkspaceDashboard({
   const [drawerLeadId, setDrawerLeadId] = useState<string | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingLostLead, setPendingLostLead] = useState<Lead | null>(null);
+  const [sendingEmailModalLead, setSendingEmailModalLead] = useState<Lead | null>(
+    null
+  );
 
   const [outreachLeadId, setOutreachLeadId] = useState(
     initialState.leads[1]?.id || initialState.leads[0]?.id || ""
+  );
+  const [outreachLeadQuery, setOutreachLeadQuery] = useState(
+    initialState.leads[1]?.business_name || initialState.leads[0]?.business_name || ""
   );
   const [outreachTemplateId, setOutreachTemplateId] = useState(
     EMAIL_TEMPLATES[0].id
@@ -1139,12 +1151,27 @@ export function WorkspaceDashboard({
     });
   }
 
-  function handleSaveProduct(payload: {
-    name: string;
-    sku: string | null;
-    category: string | null;
-    unit_price: number;
-  }) {
+  function handleSendEmailAction(subject: string, body: string) {
+    if (!outreachLead) return;
+    const leadId = outreachLead.id;
+    const prevActivities = activities;
+    const newActivity: ActivityItem = {
+      id: `act-${Date.now()}`,
+      lead_id: leadId,
+      activity_type: "email",
+      summary: `Sent email: "${subject}"`,
+      detail: body,
+      occurred_at: new Date().toISOString(),
+    };
+
+    setActivities((prev) => [newActivity, ...prev]);
+    setSendingEmailModalLead(null);
+    showToast(`Email sent to ${outreachLead.business_name}.`, () => {
+      setActivities(prevActivities);
+    });
+  }
+
+  function handleSaveProduct(payload: Omit<Product, "id" | "active">) {
     const created: Product = {
       id: `prod-${Date.now()}`,
       ...payload,
@@ -1242,7 +1269,7 @@ export function WorkspaceDashboard({
 
   return (
     <div
-      className={`min-h-screen grid grid-cols-1 ${
+      className={`min-h-screen grid grid-cols-1 transition-[grid-template-columns] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         collapsed
           ? "md:grid-cols-[80px_minmax(0,1fr)]"
           : "md:grid-cols-[260px_minmax(0,1fr)]"
@@ -1283,10 +1310,13 @@ export function WorkspaceDashboard({
         </div>
 
         <div
-          className={`${
-            mobileNavOpen ? "block pt-4 mt-4 border-t border-slate-100" : "hidden"
-          } md:block flex-1 md:overflow-y-auto space-y-5 md:space-y-6`}
+          className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            mobileNavOpen
+              ? "grid-rows-[1fr] opacity-100 pt-4 mt-4 border-t border-slate-100"
+              : "grid-rows-[0fr] opacity-0 invisible md:visible pointer-events-none md:pointer-events-auto"
+          } md:grid-rows-[1fr] md:opacity-100 md:pt-0 md:mt-0 md:border-t-0 md:block flex-1 md:overflow-y-auto`}
         >
+          <div className="min-h-0 overflow-hidden md:overflow-visible space-y-5 md:space-y-6">
           {(["Workspace", "Engage", "Manage"] as const).map((group) => (
             <div key={group} className="space-y-1.5">
               {!collapsed && (
@@ -1342,6 +1372,7 @@ export function WorkspaceDashboard({
             >
               {profile.isDemo ? "Exit demo" : "Sign out"}
             </button>
+          </div>
           </div>
         </div>
 
@@ -1459,90 +1490,97 @@ export function WorkspaceDashboard({
                 )}
               </button>
 
-              {alertsOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Urgent alerts"
-                  className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-2xl p-4 space-y-4 z-30"
-                >
-                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                    <span className="font-display text-sm font-bold text-slate-900">
-                      Urgent attention ({urgentCount})
-                    </span>
-                    {overdueTasks.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleBulkRescheduleOverdue();
-                          setAlertsOpen(false);
-                        }}
-                        className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-                      >
-                        Reschedule overdue (+2d)
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-72 overflow-y-auto space-y-2.5">
-                    {overdueTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        className="rounded-xl border border-red-200/70 bg-red-50/40 p-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {t.title}
-                          </div>
-                          <div className="text-[11px] text-red-700 truncate">
-                            Overdue · {t.business_name}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCompleteTask(t)}
-                          className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
-                        >
-                          Done
-                        </button>
-                      </div>
-                    ))}
-
-                    {expiringQuotes.map((q) => (
-                      <div
-                        key={q.id}
-                        className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 flex items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 truncate">
-                            {q.quote_number} · {q.business_name}
-                          </div>
-                          <div className="text-[11px] text-amber-800">
-                            Expires{" "}
-                            {q.valid_until ? formatShortDate(q.valid_until) : "soon"} ·{" "}
-                            {formatZar(q.total)}
-                          </div>
-                        </div>
+              <AnimatePresence>
+                {alertsOpen && (
+                  <motion.div
+                    key="alerts-popover"
+                    role="dialog"
+                    aria-label="Urgent alerts"
+                    initial={{ opacity: 0, y: -6, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                    transition={POPOVER_TRANSITION}
+                    className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-2xl p-4 space-y-4 z-30 origin-top-right"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <span className="font-display text-sm font-bold text-slate-900">
+                        Urgent attention ({urgentCount})
+                      </span>
+                      {overdueTasks.length > 0 && (
                         <button
                           type="button"
                           onClick={() => {
+                            handleBulkRescheduleOverdue();
                             setAlertsOpen(false);
-                            openDrawer(q.lead_id);
                           }}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 shrink-0 cursor-pointer"
+                          className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
                         >
-                          Open
+                          Reschedule overdue (+2d)
                         </button>
-                      </div>
-                    ))}
+                      )}
+                    </div>
 
-                    {urgentCount === 0 && (
-                      <p className="py-4 text-center text-xs text-slate-500">
-                        Zero overdue tasks or expiring quotes.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
+                    <div className="max-h-72 overflow-y-auto space-y-2.5">
+                      {overdueTasks.map((t) => (
+                        <div
+                          key={t.id}
+                          className="rounded-xl border border-red-200/70 bg-red-50/40 p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {t.title}
+                            </div>
+                            <div className="text-[11px] text-red-700 truncate">
+                              Overdue · {t.business_name}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleCompleteTask(t)}
+                            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+                          >
+                            Done
+                          </button>
+                        </div>
+                      ))}
+
+                      {expiringQuotes.map((q) => (
+                        <div
+                          key={q.id}
+                          className="rounded-xl border border-amber-200/80 bg-amber-50/40 p-3 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {q.quote_number} · {q.business_name}
+                            </div>
+                            <div className="text-[11px] text-amber-800">
+                              Expires{" "}
+                              {q.valid_until ? formatShortDate(q.valid_until) : "soon"} ·{" "}
+                              {formatZar(q.total)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAlertsOpen(false);
+                              openDrawer(q.lead_id);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 shrink-0 cursor-pointer"
+                          >
+                            Open
+                          </button>
+                        </div>
+                      ))}
+
+                      {urgentCount === 0 && (
+                        <p className="py-4 text-center text-xs text-slate-500">
+                          Zero overdue tasks or expiring quotes.
+                        </p>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
 
             <button
@@ -1628,46 +1666,57 @@ export function WorkspaceDashboard({
           </div>
 
           {/* Expandable Filter Strip */}
-          {filterBarOpen && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-wrap items-center gap-4">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                Lead temperature
-              </span>
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100">
-                {(["all", "hot", "warm", "cold"] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTempFilter(t)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
-                      tempFilter === t
-                        ? "bg-white text-slate-900 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {t === "all" ? "All leads" : t}
-                  </button>
-                ))}
-              </div>
-              {(tempFilter !== "all" ||
-                search ||
-                dateRange !== "all" ||
-                ownerScope !== "all") && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTempFilter("all");
-                    setSearch("");
-                    setDateRange("all");
-                    setOwnerScope("all");
-                  }}
-                  className="ml-auto text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
-                >
-                  Reset all filters
-                </button>
-              )}
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {filterBarOpen && (
+              <motion.div
+                key="filter-bar"
+                initial={{ opacity: 0, height: 0, y: -4 }}
+                animate={{ opacity: 1, height: "auto", y: 0 }}
+                exit={{ opacity: 0, height: 0, y: -4 }}
+                transition={POPOVER_TRANSITION}
+                className="overflow-hidden"
+              >
+                <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 flex flex-wrap items-center gap-4">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    Lead temperature
+                  </span>
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-slate-100">
+                    {(["all", "hot", "warm", "cold"] as const).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setTempFilter(t)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold capitalize whitespace-nowrap cursor-pointer ${
+                          tempFilter === t
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {t === "all" ? "All leads" : t}
+                      </button>
+                    ))}
+                  </div>
+                  {(tempFilter !== "all" ||
+                    search ||
+                    dateRange !== "all" ||
+                    ownerScope !== "all") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTempFilter("all");
+                        setSearch("");
+                        setDateRange("all");
+                        setOwnerScope("all");
+                      }}
+                      className="ml-auto text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      Reset all filters
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Demo Banner */}
           {profile.isDemo && (
@@ -1689,6 +1738,13 @@ export function WorkspaceDashboard({
             </div>
           )}
 
+          <motion.div
+            key={section}
+            initial={{ opacity: 0, y: 5 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={VIEW_TRANSITION}
+            className="space-y-8"
+          >
           {/* OVERVIEW */}
           {section === "Overview" && (
             <div className="space-y-8">
@@ -1726,7 +1782,7 @@ export function WorkspaceDashboard({
                       </div>
                       <div className="w-32 sm:w-36 h-2 rounded-full bg-slate-100 overflow-hidden mt-1.5">
                         <div
-                          className="h-full rounded-full bg-emerald-600 transition-all"
+                          className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 ease-out"
                           style={{ width: `${dailyProgress.pct}%` }}
                         />
                       </div>
@@ -1887,7 +1943,7 @@ export function WorkspaceDashboard({
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-emerald-600 transition-all"
+                        className="h-full rounded-full bg-emerald-600 transition-[width] duration-300 ease-out"
                         style={{ width: `${monthlyWon.pct}%` }}
                       />
                     </div>
@@ -2076,7 +2132,7 @@ export function WorkspaceDashboard({
                         </div>
                         <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-blue-600"
+                            className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-out"
                             style={{
                               width: `${Math.max(
                                 6,
@@ -2399,82 +2455,91 @@ export function WorkspaceDashboard({
               </div>
 
               {/* Sticky Multi-select Bulk Action Bar */}
-              {selectedIds.size > 0 && (
-                <div className="sticky bottom-4 z-20 mx-4 sm:mx-6 my-3 rounded-xl border border-slate-800 bg-slate-900 text-white px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs font-semibold tabular-nums">
-                    {selectedIds.size} selected
-                  </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(["hot", "warm", "cold"] as LeadTemperature[]).map(
-                      (t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() =>
-                            handleBulkUpdate(
-                              { temperature: t },
-                              `temperature: ${t}`
-                            )
-                          }
-                          className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold capitalize hover:bg-white/20 cursor-pointer"
-                        >
-                          Set {t}
-                        </button>
-                      )
-                    )}
-                    <select
-                      aria-label="Bulk move stage"
-                      defaultValue=""
-                      onChange={(e) => {
-                        if (!e.target.value) return;
-                        const stage = e.target.value as StageKey;
-                        handleBulkUpdate(
-                          {
-                            status: stage,
-                            closed_at:
-                              stage === "won"
-                                ? new Date().toISOString()
-                                : undefined,
-                          },
-                          `stage: ${stage}`
-                        );
-                      }}
-                      className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer"
-                    >
-                      <option value="" className="text-slate-900">
-                        Move stage...
-                      </option>
-                      {PIPELINE_STAGES.map((s) => (
-                        <option
-                          key={s.key}
-                          value={s.key}
-                          className="text-slate-900"
-                        >
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleExportCsv(
-                          leads.filter((l) => selectedIds.has(l.id))
+              <AnimatePresence>
+                {selectedIds.size > 0 && (
+                  <motion.div
+                    key="bulk-action-bar"
+                    initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 8, scale: 0.98 }}
+                    transition={TOAST_TRANSITION}
+                    className="sticky bottom-4 z-20 mx-4 sm:mx-6 my-3 rounded-xl border border-slate-800 bg-slate-900 text-white px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <span className="text-xs font-semibold tabular-nums">
+                      {selectedIds.size} selected
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(["hot", "warm", "cold"] as LeadTemperature[]).map(
+                        (t) => (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() =>
+                              handleBulkUpdate(
+                                { temperature: t },
+                                `temperature: ${t}`
+                              )
+                            }
+                            className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold capitalize hover:bg-white/20 cursor-pointer"
+                          >
+                            Set {t}
+                          </button>
                         )
-                      }
-                      className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20 cursor-pointer"
-                    >
-                      Export CSV
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedIds(new Set())}
-                      className="text-xs text-slate-300 hover:text-white ml-1 cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-              )}
+                      )}
+                      <select
+                        aria-label="Bulk move stage"
+                        defaultValue=""
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          const stage = e.target.value as StageKey;
+                          handleBulkUpdate(
+                            {
+                              status: stage,
+                              closed_at:
+                                stage === "won"
+                                  ? new Date().toISOString()
+                                  : undefined,
+                            },
+                            `stage: ${stage}`
+                          );
+                        }}
+                        className="rounded-lg bg-white/10 border border-white/15 px-2.5 py-1 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        <option value="" className="text-slate-900">
+                          Move stage...
+                        </option>
+                        {PIPELINE_STAGES.map((s) => (
+                          <option
+                            key={s.key}
+                            value={s.key}
+                            className="text-slate-900"
+                          >
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleExportCsv(
+                            leads.filter((l) => selectedIds.has(l.id))
+                          )
+                        }
+                        className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-semibold hover:bg-white/20 cursor-pointer"
+                      >
+                        Export CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        className="text-xs text-slate-300 hover:text-white ml-1 cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {renderPaginationBar(
                 scopedLeads.length,
@@ -2989,18 +3054,47 @@ export function WorkspaceDashboard({
                     >
                       Customer
                     </label>
-                    <select
+                    <SmartCombobox<Lead>
                       id="outreach-lead"
-                      value={outreachLead?.id || ""}
-                      onChange={(e) => setOutreachLeadId(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900"
-                    >
-                      {leads.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.business_name} ({l.contact_person || l.email || "No contact"})
-                        </option>
-                      ))}
-                    </select>
+                      value={outreachLeadQuery}
+                      onChangeValue={(val) => {
+                        setOutreachLeadQuery(val);
+                        const exact = leads.find(
+                          (l) => l.business_name.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        if (exact) {
+                          setOutreachLeadId(exact.id);
+                        }
+                      }}
+                      options={leads.map(
+                        (l): SmartOption<Lead> => ({
+                          id: l.id,
+                          label: l.business_name,
+                          meta: `${l.contact_person || l.email || "No contact"} · ${
+                            PIPELINE_STAGES.find((s) => s.key === l.status)?.label || l.status
+                          }`,
+                          rightText: formatZar(l.estimated_value),
+                          payload: l,
+                        })
+                      )}
+                      allowFreeText={false}
+                      onSelectOption={(opt) => {
+                        if (opt.payload) {
+                          setOutreachLeadId(opt.payload.id);
+                          setOutreachLeadQuery(opt.payload.business_name);
+                          const st = opt.payload.status;
+                          if (st === "quoted" || st === "negotiation") {
+                            setOutreachTemplateId("quote_checkin");
+                          } else if (st === "contacted") {
+                            setOutreachTemplateId("sample_review");
+                          } else {
+                            setOutreachTemplateId("seasonal_restock");
+                          }
+                        }
+                      }}
+                      placeholder="Type customer or contact name..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
+                    />
                   </div>
 
                   <div>
@@ -3052,22 +3146,14 @@ export function WorkspaceDashboard({
                       <span>Copy & log</span>
                     </button>
 
-                    <a
-                      href={`mailto:${outreachLead.email || ""}?subject=${encodeURIComponent(
-                        activeTemplate.subject
-                      )}&body=${encodeURIComponent(outreachBody)}`}
-                      onClick={() =>
-                        handleLogQuickActivity(
-                          outreachLead.id,
-                          "email",
-                          `Sent "${activeTemplate.label}" email`
-                        )
-                      }
-                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    <button
+                      type="button"
+                      onClick={() => setSendingEmailModalLead(outreachLead)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
                     >
                       <AppIcon name="email" size={14} />
-                      <span>Open mail & log</span>
-                    </a>
+                      <span>Send email now</span>
+                    </button>
                   </div>
                 )}
               </section>
@@ -3218,7 +3304,7 @@ export function WorkspaceDashboard({
                         </div>
                         <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-blue-600"
+                            className="h-full rounded-full bg-blue-600 transition-[width] duration-300 ease-out"
                             style={{
                               width: `${Math.max(
                                 6,
@@ -3262,21 +3348,30 @@ export function WorkspaceDashboard({
                   </label>
                   <input
                     id="set-org"
+                    name="organization"
+                    autoComplete="organization"
                     value={workspaceName}
                     onChange={(e) => setWorkspaceName(e.target.value)}
+                    onBlur={() => setWorkspaceName((v) => toSmartTitleCase(v) || v)}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="set-target"
-                    className="block text-xs font-semibold text-slate-700 mb-1.5"
-                  >
-                    Monthly revenue target (ZAR)
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="set-target"
+                      className="block text-xs font-semibold text-slate-700"
+                    >
+                      Monthly revenue target (ZAR)
+                    </label>
+                    <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                      {formatZar(monthlyTarget)}
+                    </span>
+                  </div>
                   <input
                     id="set-target"
                     type="number"
+                    inputMode="numeric"
                     min="1000"
                     step="5000"
                     value={monthlyTarget}
@@ -3287,6 +3382,22 @@ export function WorkspaceDashboard({
                     }
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-900 tabular-nums focus:border-blue-500 focus:outline-none"
                   />
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {[100000, 150000, 250000, 500000].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setMonthlyTarget(amt)}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold tabular-nums cursor-pointer ${
+                          monthlyTarget === amt
+                            ? "border-blue-500 bg-blue-50 text-blue-700"
+                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                        }`}
+                      >
+                        R {amt / 1000}k
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div>
                   <label
@@ -3349,6 +3460,7 @@ export function WorkspaceDashboard({
               </div>
             </section>
           )}
+          </motion.div>
 
           {/* Quiet Footer */}
           <footer className="pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-slate-500">
@@ -3363,73 +3475,101 @@ export function WorkspaceDashboard({
       </div>
 
       {/* Modals */}
-      {modal === "lead" && (
-        <LeadModal
-          editing={editingLead}
-          defaultOwner={profile.name}
-          onClose={() => {
-            setModal(null);
-            setEditingLead(null);
-          }}
-          onSave={handleSaveLead}
-        />
-      )}
-      {modal === "followup" && (
-        <FollowUpModal
-          activeLeads={activeLeads}
-          defaultLeadId={defaultModalLeadId}
-          onClose={() => {
-            setModal(null);
-            setDefaultModalLeadId(undefined);
-          }}
-          onSave={handleSaveTask}
-        />
-      )}
-      {modal === "quote" && (
-        <QuoteModal
-          leads={leads}
-          products={products}
-          defaultLeadId={defaultModalLeadId}
-          initialQuote={revisingQuote}
-          onClose={() => {
-            setModal(null);
-            setRevisingQuote(null);
-            setDefaultModalLeadId(undefined);
-          }}
-          onSave={handleSaveQuote}
-        />
-      )}
-      {modal === "product" && (
-        <ProductModal
-          onClose={() => setModal(null)}
-          onSave={handleSaveProduct}
-        />
-      )}
-      {modal === "csv_import" && (
-        <CsvImportModal
-          defaultOwner={profile.name}
-          onClose={() => setModal(null)}
-          onImport={handleImportCsv}
-        />
-      )}
-      {printingQuote && (
-        <PrintQuoteModal
-          quote={printingQuote}
-          lead={leads.find((l) => l.id === printingQuote.lead_id)}
-          workspaceName={workspaceName}
-          onClose={() => setPrintingQuote(null)}
-        />
-      )}
-      {pendingLostLead && (
-        <LostReasonModal
-          lead={pendingLostLead}
-          onCancel={() => setPendingLostLead(null)}
-          onConfirm={(reason) => {
-            applyStageMove(pendingLostLead, "lost", reason);
-            setPendingLostLead(null);
-          }}
-        />
-      )}
+      <AnimatePresence>
+        {modal === "lead" && (
+          <LeadModal
+            key="modal-lead"
+            editing={editingLead}
+            defaultOwner={profile.name}
+            existingLeads={leads}
+            products={products}
+            onOpenExisting={(existingId) => {
+              setModal(null);
+              setEditingLead(null);
+              openDrawer(existingId);
+            }}
+            onClose={() => {
+              setModal(null);
+              setEditingLead(null);
+            }}
+            onSave={handleSaveLead}
+          />
+        )}
+        {modal === "followup" && (
+          <FollowUpModal
+            key="modal-followup"
+            activeLeads={activeLeads}
+            defaultLeadId={defaultModalLeadId}
+            onClose={() => {
+              setModal(null);
+              setDefaultModalLeadId(undefined);
+            }}
+            onSave={handleSaveTask}
+          />
+        )}
+        {modal === "quote" && (
+          <QuoteModal
+            key="modal-quote"
+            leads={leads}
+            products={products}
+            quotes={quotes}
+            defaultLeadId={defaultModalLeadId}
+            initialQuote={revisingQuote}
+            onClose={() => {
+              setModal(null);
+              setRevisingQuote(null);
+              setDefaultModalLeadId(undefined);
+            }}
+            onSave={handleSaveQuote}
+          />
+        )}
+        {modal === "product" && (
+          <ProductModal
+            key="modal-product"
+            existingProducts={products}
+            onClose={() => setModal(null)}
+            onSave={handleSaveProduct}
+          />
+        )}
+        {modal === "csv_import" && (
+          <CsvImportModal
+            key="modal-csv-import"
+            defaultOwner={profile.name}
+            onClose={() => setModal(null)}
+            onImport={handleImportCsv}
+          />
+        )}
+        {printingQuote && (
+          <PrintQuoteModal
+            key="modal-print-quote"
+            quote={printingQuote}
+            lead={leads.find((l) => l.id === printingQuote.lead_id)}
+            workspaceName={workspaceName}
+            onClose={() => setPrintingQuote(null)}
+          />
+        )}
+        {pendingLostLead && (
+          <LostReasonModal
+            key="modal-lost-reason"
+            lead={pendingLostLead}
+            onCancel={() => setPendingLostLead(null)}
+            onConfirm={(reason) => {
+              applyStageMove(pendingLostLead, "lost", reason);
+              setPendingLostLead(null);
+            }}
+          />
+        )}
+        {sendingEmailModalLead && (
+          <SendEmailModal
+            key="modal-send-email"
+            lead={sendingEmailModalLead}
+            initialSubject={activeTemplate.subject}
+            initialBody={outreachBody}
+            onClose={() => setSendingEmailModalLead(null)}
+            onSend={handleSendEmailAction}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Contact Slide-Over Drawer */}
       <ContactDrawer

@@ -13,6 +13,13 @@ import type {
   SortKey,
   StageKey,
 } from "../types/crm";
+import {
+  deriveProfileFromEmail,
+  formatEmailInput,
+  formatZaPhone,
+  inferBusinessType,
+  toSmartTitleCase,
+} from "./smartInput";
 
 export interface StageMeta {
   key: Exclude<StageKey, "lost">;
@@ -736,8 +743,22 @@ export function parseLeadsCsv(
   const leads: Omit<Lead, "id" | "created_at">[] = [];
   for (const line of dataLines) {
     const cols = splitCsvLine(line);
-    const businessName = (cols[0] || "").trim();
-    if (!businessName) continue;
+    const rawBusiness = (cols[0] || "").trim();
+    if (!rawBusiness) continue;
+    const businessName = toSmartTitleCase(rawBusiness);
+    const normalizedEmail = cols[2] ? formatEmailInput(cols[2]) : "";
+    const emailDerived = normalizedEmail
+      ? deriveProfileFromEmail(normalizedEmail)
+      : { contactSuggestion: "", businessSuggestion: "" };
+    const contactPerson =
+      toSmartTitleCase(cols[1] || "") || emailDerived.contactSuggestion || null;
+    const formattedPhone = cols[3] ? formatZaPhone(cols[3]) : null;
+    const rawType = (cols[4] || "").trim();
+    const businessType =
+      (rawType ? toSmartTitleCase(rawType) : "") ||
+      inferBusinessType(businessName) ||
+      "Hospitality";
+
     const rawTemp = (cols[5] || "warm").toLowerCase();
     const temperature: LeadTemperature =
       rawTemp === "hot" || rawTemp === "cold" ? rawTemp : "warm";
@@ -757,17 +778,17 @@ export function parseLeadsCsv(
 
     leads.push({
       business_name: businessName,
-      contact_person: cols[1] || null,
-      email: cols[2] || null,
-      phone: cols[3] || null,
-      business_type: cols[4] || "Hospitality",
+      contact_person: contactPerson,
+      email: normalizedEmail || null,
+      phone: formattedPhone,
+      business_type: businessType,
       products_needed: null,
       temperature,
       status,
       estimated_value: estimatedValue,
-      source: cols[8] || "CSV import",
+      source: toSmartTitleCase(cols[8] || "") || "CSV import",
       notes: "Imported via CSV",
-      owner: cols[9] || defaultOwner,
+      owner: toSmartTitleCase(cols[9] || "") || defaultOwner,
     });
   }
   return leads;

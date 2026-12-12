@@ -287,13 +287,24 @@ test("sortLeads, paginateItems, and calculateQuoteTotal work accurately", () => 
   assert.equal(total, 14390);
 });
 
-test("leadsToCsv and parseLeadsCsv round-trip leads cleanly", () => {
+test("leadsToCsv and parseLeadsCsv round-trip and auto-format messy rows", () => {
   const csv = leadsToCsv(SAMPLE_LEADS.slice(0, 2));
   const parsed = parseLeadsCsv(csv, "Unathi");
   assert.equal(parsed.length, 2);
   assert.equal(parsed[0].business_name, "Summit Serviced Apartments");
   assert.equal(parsed[0].estimated_value, 46200);
   assert.equal(parsed[1].business_name, "Müller Hospitality Group");
+
+  const messy = parseLeadsCsv(
+    "karoo safari lodge,,THANDI.MOLEFE@KAROO.CO.ZA,0821234567,,hot,new,32000,",
+    "Unathi"
+  );
+  assert.equal(messy.length, 1);
+  assert.equal(messy[0].business_name, "Karoo Safari Lodge");
+  assert.equal(messy[0].contact_person, "Thandi Molefe");
+  assert.equal(messy[0].email, "thandi.molefe@karoo.co.za");
+  assert.equal(messy[0].phone, "+27 82 123 4567");
+  assert.equal(messy[0].business_type, "Lodge");
 });
 
 test("getExpiringQuotes and getWorkspaceStorageKey behave deterministically", () => {

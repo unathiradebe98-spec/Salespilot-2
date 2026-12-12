@@ -6,6 +6,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { motion } from "motion/react";
+import { BACKDROP_TRANSITION, MODAL_TRANSITION } from "../utils/motion";
 import type {
   Lead,
   LeadTemperature,
@@ -22,7 +24,21 @@ import {
   formatZar,
   parseLeadsCsv,
 } from "../utils/crm";
+import {
+  computeDateOffsetString,
+  deriveProfileFromEmail,
+  findDuplicateLead,
+  formatEmailInput,
+  formatZaPhone,
+  getNextMondayString,
+  getNextQuoteNumber,
+  getTaskTitleSuggestions,
+  inferBusinessType,
+  suggestProductSku,
+  toSmartTitleCase,
+} from "../utils/smartInput";
 import { AppIcon } from "./AppIcon";
+import { SmartCombobox, type SmartOption } from "./SmartCombobox";
 
 export function Modal({
   title,
@@ -42,16 +58,24 @@ export function Modal({
   }, [onClose]);
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={BACKDROP_TRANSITION}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4 sm:p-6"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <section
+      <motion.section
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={MODAL_TRANSITION}
         className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 sm:p-7 shadow-2xl"
       >
         <div className="flex items-center justify-between gap-4 pb-5 mb-5 border-b border-slate-100">
@@ -68,8 +92,8 @@ export function Modal({
           </button>
         </div>
         {children}
-      </section>
-    </div>
+      </motion.section>
+    </motion.div>
   );
 }
 
@@ -80,38 +104,147 @@ const labelCls = "block text-xs font-semibold text-slate-700 mb-1.5";
 export function LeadModal({
   editing,
   defaultOwner,
+  existingLeads = [],
+  products = [],
+  onOpenExisting,
   onClose,
   onSave,
 }: {
   editing: Lead | null;
   defaultOwner: string;
+  existingLeads?: Lead[];
+  products?: Product[];
+  onOpenExisting?: (leadId: string) => void;
   onClose: () => void;
   onSave: (payload: Omit<Lead, "id" | "created_at">) => void;
 }) {
   const [error, setError] = useState("");
+  const [businessName, setBusinessName] = useState(editing?.business_name || "");
+  const [contactPerson, setContactPerson] = useState(
+    editing?.contact_person || ""
+  );
+  const [phone, setPhone] = useState(editing?.phone || "");
+  const [email, setEmail] = useState(editing?.email || "");
+  const [businessType, setBusinessType] = useState(editing?.business_type || "");
+  const [productsNeeded, setProductsNeeded] = useState(
+    editing?.products_needed || ""
+  );
+  const [temperature, setTemperature] = useState<LeadTemperature>(
+    editing?.temperature || "warm"
+  );
+  const [status, setStatus] = useState<StageKey>(editing?.status || "new");
+  const [estimatedValue, setEstimatedValue] = useState(
+    String(editing?.estimated_value ?? 0)
+  );
+  const [source, setSource] = useState(editing?.source || "Manual entry");
+  const [owner, setOwner] = useState(editing?.owner || defaultOwner);
+  const [notes, setNotes] = useState(editing?.notes || "");
+
+  const [bizTouched, setBizTouched] = useState(Boolean(editing?.business_name));
+  const [contactTouched, setContactTouched] = useState(
+    Boolean(editing?.contact_person)
+  );
+  const [typeTouched, setTypeTouched] = useState(Boolean(editing?.business_type));
+
+  const duplicateLead = useMemo(
+    () => findDuplicateLead(existingLeads, businessName, email, editing?.id),
+    [existingLeads, businessName, email, editing?.id]
+  );
+
+  const productOptions = useMemo<SmartOption<Product>[]>(() => {
+    const map = new Map<string, SmartOption<Product>>();
+    for (const p of products) {
+      map.set(p.name.toLowerCase(), {
+        id: p.id,
+        label: p.name,
+        meta: p.category || p.sku || undefined,
+        rightText: formatZar(p.unit_price),
+        payload: p,
+      });
+    }
+    for (const l of existingLeads) {
+      if (l.products_needed && !map.has(l.products_needed.toLowerCase())) {
+        map.set(l.products_needed.toLowerCase(), {
+          id: `prev-${l.id}`,
+          label: l.products_needed,
+          meta: "Previously ordered",
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [products, existingLeads]);
+
+  const ownerOptions = useMemo<SmartOption[]>(() => {
+    const names = new Set<string>([
+      defaultOwner,
+      "Thabo Mokoena",
+      "Amina Patel",
+    ]);
+    for (const l of existingLeads) {
+      if (l.owner) names.add(l.owner);
+    }
+    return Array.from(names)
+      .filter(Boolean)
+      .map((n) => ({ id: `owner-${n}`, label: n }));
+  }, [existingLeads, defaultOwner]);
+
+  function handleBusinessChange(next: string) {
+    setBizTouched(true);
+    setBusinessName(next);
+    if (!typeTouched) {
+      const inferred = inferBusinessType(next);
+      if (inferred) setBusinessType(inferred);
+    }
+  }
+
+  function handleEmailChange(next: string) {
+    setEmail(next);
+    if (!editing) {
+      const { contactSuggestion, businessSuggestion } =
+        deriveProfileFromEmail(next);
+      if (!contactTouched && contactSuggestion) {
+        setContactPerson(contactSuggestion);
+      }
+      if (!bizTouched && businessSuggestion) {
+        setBusinessName(businessSuggestion);
+        if (!typeTouched) {
+          const inferred = inferBusinessType(businessSuggestion);
+          if (inferred) setBusinessType(inferred);
+        }
+      }
+    }
+  }
+
+  function handlePhoneChange(next: string) {
+    const digits = next.replace(/\D/g, "");
+    if (!next.startsWith("+") && digits.length === 10 && digits.startsWith("0")) {
+      setPhone(formatZaPhone(next));
+      return;
+    }
+    setPhone(next);
+  }
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const businessName = String(f.get("business_name") || "").trim();
-    if (!businessName) {
+    const cleanBiz = toSmartTitleCase(businessName);
+    if (!cleanBiz) {
       setError("Business name is required.");
       return;
     }
 
     onSave({
-      business_name: businessName,
-      contact_person: String(f.get("contact_person") || "").trim() || null,
-      phone: String(f.get("phone") || "").trim() || null,
-      email: String(f.get("email") || "").trim() || null,
-      business_type: String(f.get("business_type") || "").trim() || null,
-      products_needed: String(f.get("products_needed") || "").trim() || null,
-      temperature: String(f.get("temperature") || "warm") as LeadTemperature,
-      status: String(f.get("status") || "new") as StageKey,
-      estimated_value: Math.max(0, Number(f.get("estimated_value") || 0)),
-      source: String(f.get("source") || "Manual entry").trim(),
-      owner: String(f.get("owner") || defaultOwner).trim() || defaultOwner,
-      notes: String(f.get("notes") || "").trim() || null,
+      business_name: cleanBiz,
+      contact_person: toSmartTitleCase(contactPerson) || null,
+      phone: formatZaPhone(phone) || null,
+      email: formatEmailInput(email) || null,
+      business_type: businessType.trim() || inferBusinessType(cleanBiz) || null,
+      products_needed: productsNeeded.trim() || null,
+      temperature,
+      status,
+      estimated_value: Math.max(0, Number(estimatedValue || 0)),
+      source: source.trim() || "Manual entry",
+      owner: toSmartTitleCase(owner) || defaultOwner,
+      notes: notes.trim() || null,
     });
   }
 
@@ -121,11 +254,54 @@ export function LeadModal({
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        {!editing && (
+          <div className="flex items-center justify-between rounded-xl bg-blue-50 border border-blue-100 px-4 py-2.5 text-xs text-blue-900">
+            <span className="font-medium">Need sample data? Auto-populate a test lead in 1 click.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setBusinessName("Table Mountain Café & Deli");
+                setContactPerson("Lerato Khumalo");
+                setEmail("lerato@tablemountaincafe.co.za");
+                setPhone("021 555 3821");
+                setBusinessType("Hospitality & Catering");
+                setProductsNeeded("Commercial Espresso Bar & Grinder");
+                setEstimatedValue("48500");
+                setTemperature("hot");
+              }}
+              className="rounded-lg bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700 cursor-pointer"
+            >
+              ⚡ Fill Demo Lead
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
           </div>
         )}
+
+        {duplicateLead && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-3 text-xs text-amber-900 flex items-center justify-between gap-3">
+            <span>
+              Matching record found: <strong>{duplicateLead.business_name}</strong>
+              {duplicateLead.contact_person
+                ? ` (${duplicateLead.contact_person})`
+                : ""}
+            </span>
+            {onOpenExisting && (
+              <button
+                type="button"
+                onClick={() => onOpenExisting(duplicateLead.id)}
+                className="font-semibold text-amber-950 underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Open existing
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label htmlFor="lead-business" className={labelCls}>
@@ -134,8 +310,11 @@ export function LeadModal({
             <input
               id="lead-business"
               name="business_name"
+              autoComplete="organization"
               required
-              defaultValue={editing?.business_name || ""}
+              value={businessName}
+              onChange={(e) => handleBusinessChange(e.target.value)}
+              onBlur={() => setBusinessName((v) => toSmartTitleCase(v))}
               placeholder="e.g. Kalahari Boutique Lodge"
               className={inputCls}
             />
@@ -147,7 +326,13 @@ export function LeadModal({
             <input
               id="lead-contact"
               name="contact_person"
-              defaultValue={editing?.contact_person || ""}
+              autoComplete="name"
+              value={contactPerson}
+              onChange={(e) => {
+                setContactTouched(true);
+                setContactPerson(e.target.value);
+              }}
+              onBlur={() => setContactPerson((v) => toSmartTitleCase(v))}
               placeholder="e.g. Sipho Mthembu"
               className={inputCls}
             />
@@ -162,9 +347,14 @@ export function LeadModal({
             <input
               id="lead-phone"
               name="phone"
-              defaultValue={editing?.phone || ""}
-              placeholder="+27 11 000 0000"
-              className={inputCls}
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => handlePhoneChange(e.target.value)}
+              onBlur={() => setPhone((v) => formatZaPhone(v))}
+              placeholder="082 000 0000 or +27..."
+              className={`${inputCls} font-mono`}
             />
           </div>
           <div>
@@ -175,7 +365,11 @@ export function LeadModal({
               id="lead-email"
               name="email"
               type="email"
-              defaultValue={editing?.email || ""}
+              inputMode="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => handleEmailChange(e.target.value)}
+              onBlur={() => setEmail((v) => formatEmailInput(v))}
               placeholder="contact@business.co.za"
               className={inputCls}
             />
@@ -190,7 +384,11 @@ export function LeadModal({
             <select
               id="lead-type"
               name="business_type"
-              defaultValue={editing?.business_type || ""}
+              value={businessType}
+              onChange={(e) => {
+                setTypeTouched(true);
+                setBusinessType(e.target.value);
+              }}
               className={inputCls}
             >
               <option value="">Select type</option>
@@ -217,7 +415,10 @@ export function LeadModal({
             <select
               id="lead-temp"
               name="temperature"
-              defaultValue={editing?.temperature || "warm"}
+              value={temperature}
+              onChange={(e) =>
+                setTemperature(e.target.value as LeadTemperature)
+              }
               className={inputCls}
             >
               <option value="hot">Hot</option>
@@ -232,27 +433,56 @@ export function LeadModal({
             <label htmlFor="lead-products" className={labelCls}>
               Products / services
             </label>
-            <input
+            <SmartCombobox<Product>
               id="lead-products"
               name="products_needed"
-              defaultValue={editing?.products_needed || ""}
-              placeholder="e.g. Linen starter bundle"
+              value={productsNeeded}
+              onChangeValue={setProductsNeeded}
+              options={productOptions}
+              onSelectOption={(opt) => {
+                if (
+                  opt.payload &&
+                  (!estimatedValue || Number(estimatedValue) === 0)
+                ) {
+                  setEstimatedValue(String(opt.payload.unit_price * 10));
+                }
+              }}
+              placeholder="Type to search catalogue..."
               className={inputCls}
             />
           </div>
           <div>
-            <label htmlFor="lead-value" className={labelCls}>
-              Estimated value (ZAR)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="lead-value" className="text-xs font-semibold text-slate-700">
+                Estimated value (ZAR)
+              </label>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                {formatZar(Number(estimatedValue || 0))}
+              </span>
+            </div>
             <input
               id="lead-value"
               name="estimated_value"
               type="number"
+              inputMode="numeric"
               min="0"
-              step="1"
-              defaultValue={editing?.estimated_value ?? 0}
+              step="100"
+              value={estimatedValue}
+              onChange={(e) => setEstimatedValue(e.target.value)}
               className={`${inputCls} tabular-nums`}
             />
+            <div className="flex items-center gap-1.5 mt-1.5">
+              {[10000, 25000, 50000, 100000].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setEstimatedValue(String(preset))}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-blue-50 hover:text-blue-700 cursor-pointer tabular-nums"
+                >
+                  R {preset / 1000}k
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -264,7 +494,8 @@ export function LeadModal({
             <select
               id="lead-stage"
               name="status"
-              defaultValue={editing?.status || "new"}
+              value={status}
+              onChange={(e) => setStatus(e.target.value as StageKey)}
               className={inputCls}
             >
               {PIPELINE_STAGES.map((s) => (
@@ -282,7 +513,8 @@ export function LeadModal({
             <select
               id="lead-source"
               name="source"
-              defaultValue={editing?.source || "Manual entry"}
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
               className={inputCls}
             >
               {[
@@ -305,10 +537,14 @@ export function LeadModal({
             <label htmlFor="lead-owner" className={labelCls}>
               Owner
             </label>
-            <input
+            <SmartCombobox
               id="lead-owner"
               name="owner"
-              defaultValue={editing?.owner || defaultOwner}
+              value={owner}
+              onChangeValue={setOwner}
+              options={ownerOptions}
+              onBlurFormat={() => setOwner((v) => toSmartTitleCase(v) || defaultOwner)}
+              placeholder="Assign owner..."
               className={inputCls}
             />
           </div>
@@ -322,7 +558,8 @@ export function LeadModal({
             id="lead-notes"
             name="notes"
             rows={2}
-            defaultValue={editing?.notes || ""}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
             placeholder="Optional context from initial call or inquiry..."
             className={inputCls}
           />
@@ -348,6 +585,67 @@ export function LeadModal({
   );
 }
 
+export function ShortcutsModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Keyboard shortcuts & speed tips" onClose={onClose}>
+      <div className="space-y-4 text-sm text-slate-700">
+        <p className="text-xs text-slate-500">
+          SalesPilot is designed for lightning-fast keyboard navigation. Use these shortcuts to speed up your sales workflow:
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">Command Palette</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              ⌘K / Ctrl+K
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">New Contact / Lead</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              C
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">New Follow-up Task</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              T
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">New Quotation</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              Q
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">Navigate Lists</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              J / K
+            </kbd>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+            <span className="font-medium text-slate-800">Close / Dismiss</span>
+            <kbd className="rounded-lg bg-white border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-800 shadow-xs">
+              Esc
+            </kbd>
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-3 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function FollowUpModal({
   activeLeads,
   defaultLeadId,
@@ -365,30 +663,65 @@ export function FollowUpModal({
     notes: string | null;
   }) => void;
 }) {
+  const initialLead =
+    activeLeads.find((l) => l.id === defaultLeadId) || activeLeads[0];
+
   const [error, setError] = useState("");
+  const [selectedLeadId, setSelectedLeadId] = useState(initialLead?.id || "");
+  const [leadQuery, setLeadQuery] = useState(initialLead?.business_name || "");
+  const [title, setTitle] = useState(() =>
+    defaultLeadId && initialLead ? getTaskTitleSuggestions(initialLead)[0] || "" : ""
+  );
+  const [dueDate, setDueDate] = useState(() => computeDateOffsetString(1));
+  const [dueTime, setDueTime] = useState("09:00");
+  const [notes, setNotes] = useState("");
+
+  const selectedLead = useMemo(
+    () => activeLeads.find((l) => l.id === selectedLeadId),
+    [activeLeads, selectedLeadId]
+  );
+
+  const leadOptions = useMemo<SmartOption<Lead>[]>(
+    () =>
+      activeLeads.map((l) => ({
+        id: l.id,
+        label: l.business_name,
+        meta: `${l.contact_person || "No contact"} · ${
+          PIPELINE_STAGES.find((s) => s.key === l.status)?.label || l.status
+        }`,
+        rightText: formatZar(l.estimated_value),
+        payload: l,
+      })),
+    [activeLeads]
+  );
+
+  const titleSuggestions = useMemo(
+    () => getTaskTitleSuggestions(selectedLead),
+    [selectedLead]
+  );
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const leadId = String(f.get("lead_id") || "");
-    const title = String(f.get("title") || "").trim();
-    const dueDate = String(f.get("due_date") || "");
-    const dueTime = String(f.get("due_time") || "09:00");
+    const resolvedLead =
+      selectedLead ||
+      activeLeads.find(
+        (l) => l.business_name.toLowerCase() === leadQuery.trim().toLowerCase()
+      );
+    const cleanTitle = title.trim();
 
-    if (!leadId || !title || !dueDate) {
+    if (!resolvedLead || !cleanTitle || !dueDate) {
       setError(
-        "Please select a business, enter a task title, and choose a due date."
+        "Please pick a business, enter a task title, and choose a due date."
       );
       return;
     }
 
-    const match = activeLeads.find((l) => l.id === leadId);
     onSave({
-      lead_id: leadId,
-      business_name: match?.business_name || "Customer",
-      title,
-      due_at: new Date(`${dueDate}T${dueTime}:00`).toISOString(),
-      notes: String(f.get("notes") || "").trim() || null,
+      lead_id: resolvedLead.id,
+      business_name: resolvedLead.business_name,
+      title: cleanTitle,
+      due_at: new Date(`${dueDate}T${dueTime || "09:00"}:00`).toISOString(),
+      notes: notes.trim() || null,
     });
   }
 
@@ -404,63 +737,136 @@ export function FollowUpModal({
           <label htmlFor="task-lead" className={labelCls}>
             Business / lead
           </label>
-          <select
+          <SmartCombobox<Lead>
             id="task-lead"
-            name="lead_id"
-            required
-            defaultValue={defaultLeadId || ""}
-            className={inputCls}
-          >
-            <option value="" disabled>
-              Select a lead
-            </option>
-            {activeLeads.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.business_name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label htmlFor="task-title" className={labelCls}>
-            Task title
-          </label>
-          <input
-            id="task-title"
-            name="title"
-            required
-            placeholder="e.g. Call to confirm quotation"
+            value={leadQuery}
+            onChangeValue={(val) => {
+              setLeadQuery(val);
+              const exact = activeLeads.find(
+                (l) => l.business_name.toLowerCase() === val.trim().toLowerCase()
+              );
+              if (exact) setSelectedLeadId(exact.id);
+            }}
+            options={leadOptions}
+            allowFreeText={false}
+            onSelectOption={(opt) => {
+              if (opt.payload) setSelectedLeadId(opt.payload.id);
+            }}
+            placeholder="Search business or contact..."
             className={inputCls}
           />
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="task-date" className={labelCls}>
-              Due date
-            </label>
-            <input
-              id="task-date"
-              name="due_date"
-              type="date"
-              required
-              defaultValue={new Date().toISOString().slice(0, 10)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label htmlFor="task-time" className={labelCls}>
-              Due time
-            </label>
-            <input
-              id="task-time"
-              name="due_time"
-              type="time"
-              required
-              defaultValue="09:00"
-              className={inputCls}
-            />
+
+        <div className="space-y-2">
+          <label htmlFor="task-title" className={labelCls}>
+            Task title
+          </label>
+          <SmartCombobox
+            id="task-title"
+            name="title"
+            required
+            value={title}
+            onChangeValue={setTitle}
+            options={titleSuggestions.map((s, idx) => ({
+              id: `tt-${idx}`,
+              label: s,
+            }))}
+            placeholder="Type or choose a stage-matched suggestion..."
+            className={inputCls}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {titleSuggestions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setTitle(s)}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+              >
+                {s}
+              </button>
+            ))}
           </div>
         </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-700">
+              Schedule preset
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                {
+                  label: "Today 14:00",
+                  date: computeDateOffsetString(0),
+                  time: "14:00",
+                },
+                {
+                  label: "Tomorrow 09:00",
+                  date: computeDateOffsetString(1),
+                  time: "09:00",
+                },
+                {
+                  label: "In 3 days",
+                  date: computeDateOffsetString(3),
+                  time: "09:00",
+                },
+                {
+                  label: "Next Monday",
+                  date: getNextMondayString(),
+                  time: "09:00",
+                },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => {
+                    setDueDate(p.date);
+                    setDueTime(p.time);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                    dueDate === p.date && dueTime === p.time
+                      ? "border-blue-300 bg-blue-50 text-blue-700"
+                      : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="task-date" className={labelCls}>
+                Due date
+              </label>
+              <input
+                id="task-date"
+                name="due_date"
+                type="date"
+                required
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+            <div>
+              <label htmlFor="task-time" className={labelCls}>
+                Due time
+              </label>
+              <input
+                id="task-time"
+                name="due_time"
+                type="time"
+                required
+                value={dueTime}
+                onChange={(e) => setDueTime(e.target.value)}
+                className={inputCls}
+              />
+            </div>
+          </div>
+        </div>
+
         <div>
           <label htmlFor="task-notes" className={labelCls}>
             Notes
@@ -469,6 +875,8 @@ export function FollowUpModal({
             id="task-notes"
             name="notes"
             rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
             placeholder="Optional details for the call or email..."
             className={inputCls}
           />
@@ -497,6 +905,7 @@ export function FollowUpModal({
 export function QuoteModal({
   leads,
   products,
+  quotes = [],
   defaultLeadId,
   initialQuote,
   onClose,
@@ -504,6 +913,7 @@ export function QuoteModal({
 }: {
   leads: Lead[];
   products: Product[];
+  quotes?: Quote[];
   defaultLeadId?: string;
   initialQuote?: Quote | null;
   onClose: () => void;
@@ -517,30 +927,60 @@ export function QuoteModal({
     status: Quote["status"];
   }) => void;
 }) {
+  const initialLead =
+    leads.find((l) => l.id === (initialQuote?.lead_id || defaultLeadId)) ||
+    leads[0];
+
   const [error, setError] = useState("");
-  const [defaultNum] = useState(() =>
-    initialQuote
-      ? `${initialQuote.quote_number.replace(/-R\d+$/, "")}-R2`
-      : `SP-${Math.floor(1050 + Math.random() * 890)}`
+  const [quoteNumber, setQuoteNumber] = useState(() =>
+    getNextQuoteNumber(quotes, initialQuote)
   );
+  const [selectedLeadId, setSelectedLeadId] = useState(initialLead?.id || "");
+  const [leadQuery, setLeadQuery] = useState(initialLead?.business_name || "");
   const [lineItems, setLineItems] = useState<QuoteLineItem[]>(
     () => initialQuote?.line_items || []
   );
-  const [selectedProdId, setSelectedProdId] = useState(
-    products.find((p) => p.active)?.id || products[0]?.id || ""
-  );
+  const [prodQuery, setProdQuery] = useState("");
   const [manualTotal, setManualTotal] = useState(
-    String(initialQuote?.total ?? 15000)
+    String(initialQuote?.total ?? initialLead?.estimated_value ?? 15000)
   );
+  const [validUntil, setValidUntil] = useState(
+    initialQuote?.valid_until
+      ? initialQuote.valid_until.slice(0, 10)
+      : computeDateOffsetString(14)
+  );
+  const [status, setStatus] = useState<Quote["status"]>("draft");
 
   const catalogueTotal = useMemo(
     () => calculateQuoteTotal(lineItems),
     [lineItems]
   );
 
-  function addLineItem() {
-    const prod = products.find((p) => p.id === selectedProdId);
-    if (!prod) return;
+  const leadOptions = useMemo<SmartOption<Lead>[]>(
+    () =>
+      leads.map((l) => ({
+        id: l.id,
+        label: l.business_name,
+        meta: l.contact_person || l.email || undefined,
+        rightText: formatZar(l.estimated_value),
+        payload: l,
+      })),
+    [leads]
+  );
+
+  const productOptions = useMemo<SmartOption<Product>[]>(
+    () =>
+      products.map((p) => ({
+        id: p.id,
+        label: p.name,
+        meta: [p.sku, p.category].filter(Boolean).join(" · "),
+        rightText: formatZar(p.unit_price),
+        payload: p,
+      })),
+    [products]
+  );
+
+  function addProductItem(prod: Product) {
     setLineItems((prev) => {
       const existing = prev.find((item) => item.product_id === prod.id);
       if (existing) {
@@ -560,6 +1000,7 @@ export function QuoteModal({
         },
       ];
     });
+    setProdQuery("");
   }
 
   function updateQty(prodId: string, qty: number) {
@@ -574,33 +1015,39 @@ export function QuoteModal({
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const quoteNumber = String(f.get("quote_number") || "").trim();
-    const leadId = String(f.get("lead_id") || "");
-    if (!quoteNumber || !leadId) {
+    const cleanNum = quoteNumber.trim().toUpperCase();
+    const match =
+      leads.find((l) => l.id === selectedLeadId) ||
+      leads.find(
+        (l) => l.business_name.toLowerCase() === leadQuery.trim().toLowerCase()
+      );
+    if (!cleanNum || !match) {
       setError("Quote number and business are required.");
       return;
     }
-    const match = leads.find((l) => l.id === leadId);
     const finalTotal =
       lineItems.length > 0
         ? catalogueTotal
         : Math.max(0, Number(manualTotal || 0));
 
     onSave({
-      quote_number: quoteNumber,
-      lead_id: leadId,
-      business_name: match?.business_name || "Customer",
+      quote_number: cleanNum,
+      lead_id: match.id,
+      business_name: match.business_name,
       total: finalTotal,
       line_items: lineItems,
-      valid_until: String(f.get("valid_until") || "") || null,
-      status: String(f.get("status") || "draft") as Quote["status"],
+      valid_until: validUntil || null,
+      status,
     });
   }
 
   return (
     <Modal
-      title={initialQuote ? `Revise quotation ${initialQuote.quote_number}` : "Create quotation"}
+      title={
+        initialQuote
+          ? `Revise quotation ${initialQuote.quote_number}`
+          : "Create quotation"
+      }
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-5" noValidate>
@@ -618,7 +1065,9 @@ export function QuoteModal({
               id="quote-number"
               name="quote_number"
               required
-              defaultValue={defaultNum}
+              value={quoteNumber}
+              onChange={(e) => setQuoteNumber(e.target.value)}
+              onBlur={() => setQuoteNumber((v) => v.trim().toUpperCase())}
               className={`${inputCls} font-mono`}
             />
           </div>
@@ -626,57 +1075,61 @@ export function QuoteModal({
             <label htmlFor="quote-lead" className={labelCls}>
               Business
             </label>
-            <select
+            <SmartCombobox<Lead>
               id="quote-lead"
-              name="lead_id"
-              required
-              defaultValue={initialQuote?.lead_id || defaultLeadId || ""}
+              value={leadQuery}
+              onChangeValue={(val) => {
+                setLeadQuery(val);
+                const exact = leads.find(
+                  (l) =>
+                    l.business_name.toLowerCase() === val.trim().toLowerCase()
+                );
+                if (exact) {
+                  setSelectedLeadId(exact.id);
+                  if (!initialQuote && lineItems.length === 0) {
+                    setManualTotal(String(exact.estimated_value || 15000));
+                  }
+                }
+              }}
+              options={leadOptions}
+              allowFreeText={false}
+              onSelectOption={(opt) => {
+                if (opt.payload) {
+                  setSelectedLeadId(opt.payload.id);
+                  if (!initialQuote && lineItems.length === 0) {
+                    setManualTotal(String(opt.payload.estimated_value || 15000));
+                  }
+                }
+              }}
+              placeholder="Search business..."
               className={inputCls}
-            >
-              <option value="" disabled>
-                Select a business
-              </option>
-              {leads.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.business_name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         </div>
 
-        {/* Auto-fill from Product Catalogue */}
+        {/* Searchable Catalogue Auto-fill */}
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold text-slate-800">
-              Auto-fill from product catalogue
+              Add items from product catalogue
             </span>
             <span className="text-xs font-semibold text-blue-700 tabular-nums">
               {lineItems.length > 0 ? formatZar(catalogueTotal) : "Optional"}
             </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-            <select
-              aria-label="Select product from catalogue"
-              value={selectedProdId}
-              onChange={(e) => setSelectedProdId(e.target.value)}
-              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:outline-none"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({formatZar(p.unit_price)})
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={addLineItem}
-              className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              + Add item
-            </button>
-          </div>
+          <SmartCombobox<Product>
+            ariaLabel="Search product catalogue to add"
+            value={prodQuery}
+            onChangeValue={setProdQuery}
+            options={productOptions}
+            allowFreeText={false}
+            onSelectOption={(opt) => {
+              if (opt.payload) addProductItem(opt.payload);
+            }}
+            placeholder="Type product name or SKU (e.g. towel, LIN-204)..."
+            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+          />
 
           {lineItems.length > 0 && (
             <div className="space-y-2 pt-1">
@@ -724,13 +1177,26 @@ export function QuoteModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="quote-total" className={labelCls}>
-              Total value (ZAR)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="quote-total"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Total value (ZAR)
+              </label>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                {formatZar(
+                  lineItems.length > 0
+                    ? catalogueTotal
+                    : Number(manualTotal || 0)
+                )}
+              </span>
+            </div>
             <input
               id="quote-total"
               name="total"
               type="number"
+              inputMode="numeric"
               min="0"
               step="1"
               required
@@ -743,20 +1209,39 @@ export function QuoteModal({
             />
           </div>
           <div>
-            <label htmlFor="quote-valid" className={labelCls}>
-              Valid until
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="quote-valid"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Valid until
+              </label>
+              <div className="flex items-center gap-1">
+                {[7, 14, 30].map((days) => {
+                  const target = computeDateOffsetString(days);
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() => setValidUntil(target)}
+                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                        validUntil === target
+                          ? "bg-blue-50 text-blue-700"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      +{days}d
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <input
               id="quote-valid"
               name="valid_until"
               type="date"
-              defaultValue={
-                initialQuote?.valid_until
-                  ? initialQuote.valid_until.slice(0, 10)
-                  : new Date(Date.now() + 14 * 86400000)
-                      .toISOString()
-                      .slice(0, 10)
-              }
+              value={validUntil}
+              onChange={(e) => setValidUntil(e.target.value)}
               className={inputCls}
             />
           </div>
@@ -768,7 +1253,8 @@ export function QuoteModal({
           <select
             id="quote-status"
             name="status"
-            defaultValue="draft"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as Quote["status"])}
             className={inputCls}
           >
             <option value="draft">Draft</option>
@@ -824,7 +1310,8 @@ export function PrintQuoteModal({
               </div>
               {lead?.contact_person && (
                 <div className="text-xs text-slate-500">
-                  Attn: {lead.contact_person} {lead.email ? `· ${lead.email}` : ""}
+                  Attn: {lead.contact_person}{" "}
+                  {lead.email ? `· ${lead.email}` : ""}
                 </div>
               )}
             </div>
@@ -851,7 +1338,8 @@ export function PrintQuoteModal({
                   className="flex items-center justify-between text-sm py-1.5 border-b border-slate-200/70 last:border-b-0"
                 >
                   <span className="text-slate-800">
-                    {item.name} × <span className="tabular-nums">{item.quantity}</span>
+                    {item.name} ×{" "}
+                    <span className="tabular-nums">{item.quantity}</span>
                   </span>
                   <span className="font-semibold text-slate-900 tabular-nums">
                     {formatZar(item.unit_price * item.quantity)}
@@ -951,10 +1439,19 @@ export function CsvImportModal({
           className={`${inputCls} font-mono text-xs`}
         />
 
-        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-          <span className="text-xs font-semibold text-slate-700 tabular-nums">
-            {preview.length} {preview.length === 1 ? "contact" : "contacts"} ready to import
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="space-y-0.5">
+            <span className="block text-xs font-semibold text-slate-700 tabular-nums">
+              {preview.length} {preview.length === 1 ? "contact" : "contacts"} ready
+              to import
+            </span>
+            {preview[0] && (
+              <span className="block text-[11px] text-slate-500">
+                Auto-formatted preview: {preview[0].business_name} · {preview[0].business_type}
+                {preview[0].phone ? ` · ${preview[0].phone}` : ""}
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -979,9 +1476,11 @@ export function CsvImportModal({
 }
 
 export function ProductModal({
+  existingProducts = [],
   onClose,
   onSave,
 }: {
+  existingProducts?: Product[];
   onClose: () => void;
   onSave: (payload: {
     name: string;
@@ -991,20 +1490,44 @@ export function ProductModal({
   }) => void;
 }) {
   const [error, setError] = useState("");
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState("");
+  const [sku, setSku] = useState(() => suggestProductSku(existingProducts, "", ""));
+  const [skuTouched, setSkuTouched] = useState(false);
+  const [unitPrice, setUnitPrice] = useState("0");
+
+  const categoryOptions = useMemo<SmartOption[]>(() => {
+    const cats = new Set<string>([
+      "Bedding",
+      "Bath linen",
+      "Duvet inners",
+      "Protection",
+      "Amenities",
+    ]);
+    for (const p of existingProducts) {
+      if (p.category) cats.add(p.category);
+    }
+    return Array.from(cats).map((c) => ({ id: `cat-${c}`, label: c }));
+  }, [existingProducts]);
+
+  function refreshAutoSku(nextCat: string, nextName: string) {
+    if (!skuTouched) {
+      setSku(suggestProductSku(existingProducts, nextCat, nextName));
+    }
+  }
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const name = String(f.get("name") || "").trim();
-    if (!name) {
+    const cleanName = name.trim();
+    if (!cleanName) {
       setError("Product or service name is required.");
       return;
     }
     onSave({
-      name,
-      sku: String(f.get("sku") || "").trim() || null,
-      category: String(f.get("category") || "").trim() || null,
-      unit_price: Math.max(0, Number(f.get("unit_price") || 0)),
+      name: cleanName,
+      sku: sku.trim().toUpperCase() || null,
+      category: toSmartTitleCase(category) || null,
+      unit_price: Math.max(0, Number(unitPrice || 0)),
     });
   }
 
@@ -1025,45 +1548,76 @@ export function ProductModal({
               id="prod-name"
               name="name"
               required
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                refreshAutoSku(category, e.target.value);
+              }}
               placeholder="e.g. Percale duvet cover"
               className={inputCls}
             />
           </div>
           <div>
-            <label htmlFor="prod-sku" className={labelCls}>
-              SKU / code
+            <label htmlFor="prod-cat" className={labelCls}>
+              Category
             </label>
-            <input
-              id="prod-sku"
-              name="sku"
-              placeholder="e.g. LIN-602"
-              className={`${inputCls} font-mono`}
+            <SmartCombobox
+              id="prod-cat"
+              name="category"
+              value={category}
+              onChangeValue={(val) => {
+                setCategory(val);
+                refreshAutoSku(val, name);
+              }}
+              onSelectOption={(opt) => {
+                setCategory(opt.label);
+                refreshAutoSku(opt.label, name);
+              }}
+              options={categoryOptions}
+              placeholder="e.g. Bedding"
+              className={inputCls}
             />
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label htmlFor="prod-cat" className={labelCls}>
-              Category
+            <label htmlFor="prod-sku" className={labelCls}>
+              SKU / code (auto-suggested)
             </label>
             <input
-              id="prod-cat"
-              name="category"
-              placeholder="e.g. Bedding"
-              className={inputCls}
+              id="prod-sku"
+              name="sku"
+              value={sku}
+              onChange={(e) => {
+                setSkuTouched(true);
+                setSku(e.target.value);
+              }}
+              onBlur={() => setSku((v) => v.trim().toUpperCase())}
+              placeholder="e.g. BED-101"
+              className={`${inputCls} font-mono`}
             />
           </div>
           <div>
-            <label htmlFor="prod-price" className={labelCls}>
-              Unit price (ZAR)
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="prod-price"
+                className="text-xs font-semibold text-slate-700"
+              >
+                Unit price (ZAR)
+              </label>
+              <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                {formatZar(Number(unitPrice || 0))}
+              </span>
+            </div>
             <input
               id="prod-price"
               name="unit_price"
               type="number"
+              inputMode="numeric"
               min="0"
               step="1"
-              defaultValue="0"
+              value={unitPrice}
+              onChange={(e) => setUnitPrice(e.target.value)}
               className={`${inputCls} tabular-nums`}
             />
           </div>

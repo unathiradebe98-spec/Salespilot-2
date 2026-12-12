@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { Lead, Product, Quote, WorkspaceSection } from "../types/crm";
 import { formatZar } from "../utils/crm";
+import { BACKDROP_TRANSITION, MODAL_TRANSITION } from "../utils/motion";
 import { AppIcon, type AppIconName } from "./AppIcon";
 
 interface CommandEntry {
@@ -37,14 +39,21 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const activeItemRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setActiveIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 10);
+      window.setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      activeItemRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIdx, open]);
 
   const entries = useMemo<CommandEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -207,8 +216,6 @@ export function CommandPalette({
     setActiveIdx(0);
   }, [query]);
 
-  if (!open) return null;
-
   function handleKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -228,19 +235,30 @@ export function CommandPalette({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-slate-900/45 backdrop-blur-[2px] p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        onKeyDown={handleKeyDown}
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
-      >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="command-palette-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={BACKDROP_TRANSITION}
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] bg-slate-900/45 backdrop-blur-[2px] p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command palette"
+            onKeyDown={handleKeyDown}
+            initial={{ opacity: 0, scale: 0.97, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.98, y: -6 }}
+            transition={MODAL_TRANSITION}
+            className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+          >
         <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3.5">
           <AppIcon name="search" size={18} className="text-slate-400" />
           <input
@@ -268,16 +286,17 @@ export function CommandPalette({
             return (
               <button
                 key={entry.id}
+                ref={active ? activeItemRef : undefined}
                 type="button"
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={entry.onSelect}
-                className={`w-full flex items-center justify-between gap-4 rounded-xl px-3.5 py-2.5 text-left cursor-pointer transition-colors ${
+                className={`w-full flex items-center justify-between gap-4 rounded-xl px-3.5 py-2.5 text-left cursor-pointer transition-colors duration-150 ${
                   active ? "bg-blue-50 text-blue-950" : "hover:bg-slate-50"
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
+                    className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 transition-colors duration-150 ${
                       active
                         ? "bg-blue-600 text-white"
                         : "bg-slate-100 text-slate-600"
@@ -309,7 +328,9 @@ export function CommandPalette({
             </div>
           )}
         </div>
-      </section>
-    </div>
+      </motion.section>
+    </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

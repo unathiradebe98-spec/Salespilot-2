@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { motion } from "motion/react";
 import type { Lead, StageKey } from "../types/crm";
 import {
   NEXT_STAGE_MAP,
@@ -6,6 +7,7 @@ import {
   filterWonArchive,
   formatZar,
 } from "../utils/crm";
+import { CARD_LAYOUT_TRANSITION } from "../utils/motion";
 import { TemperatureBadge } from "./Badges";
 
 export function PipelineBoard({
@@ -66,9 +68,9 @@ export function PipelineBoard({
                     onMoveStage(target, stage.key);
                   }
                 }}
-                className={`rounded-xl border p-3.5 flex flex-col gap-3 min-h-[220px] transition-colors ${
+                className={`rounded-xl border p-3.5 flex flex-col gap-3 min-h-[220px] transition-all duration-150 ${
                   isDropTarget
-                    ? "border-blue-400 bg-blue-50/50"
+                    ? "border-blue-400 bg-blue-50/70 ring-2 ring-blue-200/70 scale-[1.005]"
                     : "border-slate-200/80 bg-slate-50/75"
                 }`}
               >
@@ -112,20 +114,22 @@ export function PipelineBoard({
                     const idleDays = staleMap?.get(lead.id);
 
                     return (
-                      <div
+                      <motion.div
                         key={lead.id}
+                        layout="position"
+                        transition={CARD_LAYOUT_TRANSITION}
                         draggable
                         onDragStart={(e) => {
                           setDraggingId(lead.id);
-                          e.dataTransfer.setData("text/plain", lead.id);
-                          e.dataTransfer.effectAllowed = "move";
+                          (e as unknown as React.DragEvent<HTMLDivElement>).dataTransfer.setData("text/plain", lead.id);
+                          (e as unknown as React.DragEvent<HTMLDivElement>).dataTransfer.effectAllowed = "move";
                         }}
                         onDragEnd={() => {
                           setDraggingId(null);
                           setDropStage(null);
                         }}
-                        className={`rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs space-y-2.5 hover:border-blue-300 transition-colors cursor-grab active:cursor-grabbing ${
-                          draggingId === lead.id ? "opacity-50" : ""
+                        className={`rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-2xs space-y-2.5 hover:border-blue-300 hover:shadow-md hover:-translate-y-0.5 transition-all duration-150 cursor-grab active:cursor-grabbing ${
+                          draggingId === lead.id ? "opacity-50 scale-[0.98]" : ""
                         }`}
                       >
                         <button
@@ -185,7 +189,7 @@ export function PipelineBoard({
                             </button>
                           )}
                         </div>
-                      </div>
+                      </motion.div>
                     );
                   })}
 

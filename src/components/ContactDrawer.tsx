@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type {
   ActivityItem,
   FollowUp,
@@ -8,8 +9,15 @@ import type {
   StageKey,
 } from "../types/crm";
 import { PIPELINE_STAGES, formatShortDate, formatZar } from "../utils/crm";
+import {
+  BACKDROP_TRANSITION,
+  DRAWER_TRANSITION,
+  POPOVER_TRANSITION,
+} from "../utils/motion";
+import { QUICK_LOG_SUGGESTIONS } from "../utils/smartInput";
 import { AppIcon } from "./AppIcon";
 import { QuoteStatusBadge } from "./Badges";
+import { SmartCombobox, type SmartOption } from "./SmartCombobox";
 
 export function ContactDrawer({
   lead,
@@ -72,11 +80,11 @@ export function ContactDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [lead, onClose]);
 
-  if (!lead) return null;
-
-  const leadTasks = followUps.filter((f) => f.lead_id === lead.id);
-  const leadQuotes = quotes.filter((q) => q.lead_id === lead.id);
-  const leadActivities = activities.filter((a) => a.lead_id === lead.id);
+  const leadTasks = lead ? followUps.filter((f) => f.lead_id === lead.id) : [];
+  const leadQuotes = lead ? quotes.filter((q) => q.lead_id === lead.id) : [];
+  const leadActivities = lead
+    ? activities.filter((a) => a.lead_id === lead.id)
+    : [];
 
   function handleQuickSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -99,18 +107,29 @@ export function ContactDrawer({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <aside
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${lead.business_name} details`}
-        className="w-full max-w-xl h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden"
-      >
+    <AnimatePresence>
+      {lead && (
+        <motion.div
+          key="contact-drawer-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={BACKDROP_TRANSITION}
+          className="fixed inset-0 z-40 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
+        >
+          <motion.aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${lead.business_name} details`}
+            initial={{ x: "100%" }}
+            animate={{ x: 0 }}
+            exit={{ x: "100%" }}
+            transition={DRAWER_TRANSITION}
+            className="w-full max-w-xl h-full bg-white border-l border-slate-200 shadow-2xl flex flex-col overflow-hidden"
+          >
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-200 flex items-start justify-between gap-4">
           <div className="min-w-0 space-y-1.5">
@@ -338,18 +357,25 @@ export function ContactDrawer({
             </div>
 
             <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={quickText}
-                onChange={(e) => setQuickText(e.target.value)}
-                placeholder={
-                  quickKind === "call"
-                    ? "e.g. Spoke with buyer, requested revised 400TC quote..."
-                    : "e.g. Prefers delivery on Tuesday mornings..."
-                }
-                aria-label="Quick activity log note"
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-              />
+              <div className="flex-1 min-w-0">
+                <SmartCombobox
+                  value={quickText}
+                  onChangeValue={setQuickText}
+                  ariaLabel="Quick activity log note"
+                  options={QUICK_LOG_SUGGESTIONS[quickKind].map(
+                    (text, i): SmartOption => ({
+                      id: `ql-${quickKind}-${i}`,
+                      label: text,
+                    })
+                  )}
+                  placeholder={
+                    quickKind === "call"
+                      ? "Type or pick: e.g. Spoke with buyer, requested revised quote..."
+                      : "Type or pick: e.g. Prefers delivery on Tuesday mornings..."
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                />
+              </div>
               <button
                 type="submit"
                 disabled={!quickText.trim()}
@@ -357,6 +383,18 @@ export function ContactDrawer({
               >
                 Log
               </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {QUICK_LOG_SUGGESTIONS[quickKind].slice(0, 3).map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onLogQuickActivity(lead.id, quickKind, preset)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200 cursor-pointer"
+                >
+                  + {preset.split("—")[0].trim()}
+                </button>
+              ))}
             </div>
           </form>
 
@@ -496,8 +534,11 @@ export function ContactDrawer({
             )}
             <div className="space-y-3">
               {leadActivities.map((act) => (
-                <div
+                <motion.div
                   key={act.id}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={POPOVER_TRANSITION}
                   className="flex items-start gap-3 text-xs pb-3 border-b border-slate-100 last:border-b-0"
                 >
                   <div className="h-7 w-7 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
@@ -523,7 +564,7 @@ export function ContactDrawer({
                   <time className="text-slate-400 tabular-nums shrink-0">
                     {formatShortDate(act.occurred_at)}
                   </time>
-                </div>
+                </motion.div>
               ))}
               {leadActivities.length === 0 && (
                 <p className="text-xs text-slate-500">No activity recorded yet.</p>
@@ -531,7 +572,9 @@ export function ContactDrawer({
             </div>
           </div>
         </div>
-      </aside>
-    </div>
+      </motion.aside>
+    </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

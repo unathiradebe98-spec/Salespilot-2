@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { Lead } from "../types/crm";
 import {
   computeLostReasons,
@@ -7,6 +8,7 @@ import {
   computeSources,
   formatZar,
 } from "../utils/crm";
+import { EASE_OUT_EXPO, POPOVER_TRANSITION } from "../utils/motion";
 
 export function TrendChart({ leads }: { leads: Lead[] }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -77,13 +79,22 @@ export function TrendChart({ leads }: { leads: Lead[] }) {
           );
         })}
 
-        <path d={areaPath} fill="url(#spTrendFill)" />
-        <path
+        <motion.path
+          d={areaPath}
+          fill="url(#spTrendFill)"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.35, ease: "easeOut" }}
+        />
+        <motion.path
           d={linePath}
           fill="none"
           stroke="#2563eb"
           strokeWidth="2.5"
           strokeLinecap="round"
+          initial={{ pathLength: 0, opacity: 0.4 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
         />
 
         {pts.map((pt, idx) => {
@@ -113,6 +124,7 @@ export function TrendChart({ leads }: { leads: Lead[] }) {
                 fill="#ffffff"
                 stroke="#2563eb"
                 strokeWidth="2.4"
+                className="transition-all duration-150"
               />
               <circle cx={pt.x} cy={pt.y} r="20" fill="transparent" />
               <text
@@ -122,6 +134,7 @@ export function TrendChart({ leads }: { leads: Lead[] }) {
                 fill={active ? "#0f172a" : "#64748b"}
                 fontWeight={active ? "600" : "500"}
                 fontSize="12"
+                className="transition-colors duration-150"
               >
                 {pt.label}
               </text>
@@ -129,27 +142,34 @@ export function TrendChart({ leads }: { leads: Lead[] }) {
           );
         })}
 
-        {hoverIdx !== null && (
-          <g
-            transform={`translate(${Math.min(
-              Math.max(pts[hoverIdx].x - 56, chartLeft),
-              chartRight - 112
-            )}, ${Math.max(pts[hoverIdx].y - 38, 4)})`}
-          >
-            <rect width="112" height="28" rx="7" fill="#0f172a" />
-            <text
-              x="56"
-              y="18"
-              textAnchor="middle"
-              fill="#ffffff"
-              fontSize="11.5"
-              fontWeight="600"
-              className="tabular-nums"
+        <AnimatePresence>
+          {hoverIdx !== null && (
+            <motion.g
+              key="trend-tooltip"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={POPOVER_TRANSITION}
+              transform={`translate(${Math.min(
+                Math.max(pts[hoverIdx].x - 56, chartLeft),
+                chartRight - 112
+              )}, ${Math.max(pts[hoverIdx].y - 38, 4)})`}
             >
-              {pts[hoverIdx].label}: {formatZar(pts[hoverIdx].value)}
-            </text>
-          </g>
-        )}
+              <rect width="112" height="28" rx="7" fill="#0f172a" />
+              <text
+                x="56"
+                y="18"
+                textAnchor="middle"
+                fill="#ffffff"
+                fontSize="11.5"
+                fontWeight="600"
+                className="tabular-nums"
+              >
+                {pts[hoverIdx].label}: {formatZar(pts[hoverIdx].value)}
+              </text>
+            </motion.g>
+          )}
+        </AnimatePresence>
       </svg>
     </div>
   );
@@ -285,8 +305,11 @@ export function PipelineFunnelChart({ leads }: { leads: Lead[] }) {
               </span>
             </div>
             <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all"
+              <motion.div
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+                className="h-full rounded-full origin-left transition-[width] duration-300 ease-out"
                 style={{ width: `${widthPct}%`, backgroundColor: stage.color }}
               />
             </div>
@@ -318,8 +341,11 @@ export function LostReasonsChart({ leads }: { leads: Lead[] }) {
             </span>
           </div>
           <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-red-500 transition-all"
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: 1 }}
+              transition={{ duration: 0.35, ease: EASE_OUT_EXPO }}
+              className="h-full rounded-full bg-red-500 origin-left transition-[width] duration-300 ease-out"
               style={{ width: `${Math.max(10, item.pct)}%` }}
             />
           </div>

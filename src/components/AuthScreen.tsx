@@ -1,7 +1,14 @@
 import { useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { AppIcon } from "./AppIcon";
 import { BrandMark } from "./BrandMark";
 import type { UserProfile } from "../types/crm";
+import { POPOVER_TRANSITION, VIEW_TRANSITION } from "../utils/motion";
+import {
+  deriveProfileFromEmail,
+  formatEmailInput,
+  toSmartTitleCase,
+} from "../utils/smartInput";
 
 interface AuthScreenProps {
   onAuthenticated: (profile: UserProfile) => void;
@@ -12,16 +19,33 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [fullName, setFullName] = useState("");
   const [workspace, setWorkspace] = useState("");
+  const [fullNameTouched, setFullNameTouched] = useState(false);
+  const [workspaceTouched, setWorkspaceTouched] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  function handleEmailChange(nextEmail: string) {
+    setEmail(nextEmail);
+    if (mode === "signup") {
+      const { contactSuggestion, businessSuggestion } =
+        deriveProfileFromEmail(nextEmail);
+      if (!fullNameTouched && contactSuggestion) {
+        setFullName(contactSuggestion);
+      }
+      if (!workspaceTouched && businessSuggestion) {
+        setWorkspace(businessSuggestion);
+      }
+    }
+  }
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
-    const trimmedEmail = email.trim();
+    const trimmedEmail = formatEmailInput(email);
     if (!trimmedEmail || !trimmedEmail.includes("@")) {
       setError("Please enter a valid work email address.");
       return;
@@ -30,8 +54,19 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
       setError("Password must be at least 6 characters.");
       return;
     }
-    if (mode === "signup" && (!fullName.trim() || !workspace.trim())) {
-      setError("Please provide both your full name and business workspace name.");
+
+    const derived = deriveProfileFromEmail(trimmedEmail);
+    const resolvedName =
+      toSmartTitleCase(fullName) ||
+      derived.contactSuggestion ||
+      trimmedEmail.split("@")[0].replace(/[._]/g, " ");
+    const resolvedWorkspace =
+      toSmartTitleCase(workspace) || derived.businessSuggestion;
+
+    if (mode === "signup" && (!resolvedName || !resolvedWorkspace)) {
+      setError(
+        "Please provide both your full name and business workspace name."
+      );
       return;
     }
 
@@ -39,13 +74,12 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
     window.setTimeout(() => {
       setBusy(false);
       onAuthenticated({
-        name:
-          mode === "signup"
-            ? fullName.trim()
-            : trimmedEmail.split("@")[0].replace(/[._]/g, " "),
+        name: resolvedName,
         email: trimmedEmail,
         organizationName:
-          mode === "signup" ? workspace.trim() : "Northstar Hospitality Group",
+          mode === "signup"
+            ? resolvedWorkspace
+            : derived.businessSuggestion || "Northstar Hospitality Group",
         role: "Sales Lead",
         isDemo: false,
       });
@@ -90,16 +124,28 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
 
           <div className="grid grid-cols-3 gap-6 pt-6 border-t border-white/15">
             <div>
-              <div className="font-display text-2xl font-bold tabular-nums">5 stages</div>
-              <div className="text-xs text-blue-200 mt-1">Visual deal pipeline</div>
+              <div className="font-display text-2xl font-bold tabular-nums">
+                5 stages
+              </div>
+              <div className="text-xs text-blue-200 mt-1">
+                Visual deal pipeline
+              </div>
             </div>
             <div>
-              <div className="font-display text-2xl font-bold tabular-nums">ZAR</div>
-              <div className="text-xs text-blue-200 mt-1">Native quote tracking</div>
+              <div className="font-display text-2xl font-bold tabular-nums">
+                ZAR
+              </div>
+              <div className="text-xs text-blue-200 mt-1">
+                Native quote tracking
+              </div>
             </div>
             <div>
-              <div className="font-display text-2xl font-bold tabular-nums">12 views</div>
-              <div className="text-xs text-blue-200 mt-1">Unified team workflow</div>
+              <div className="font-display text-2xl font-bold tabular-nums">
+                12 views
+              </div>
+              <div className="text-xs text-blue-200 mt-1">
+                Unified team workflow
+              </div>
             </div>
           </div>
         </div>
@@ -111,7 +157,12 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
       </section>
 
       <section className="flex items-center justify-center p-8 sm:p-12 lg:p-16 bg-slate-50/40">
-        <div className="w-full max-w-md space-y-8">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={VIEW_TRANSITION}
+          className="w-full max-w-md space-y-8"
+        >
           <div className="flex lg:hidden items-center gap-3">
             <BrandMark size={36} />
             <span className="font-display text-lg font-bold text-slate-900">
@@ -119,66 +170,47 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
             </span>
           </div>
 
-          <div className="space-y-2.5">
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
-              {mode === "signin" ? "Sign in to SalesPilot" : "Create your workspace"}
-            </h2>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {mode === "signin"
-                ? "Enter your workspace credentials to manage leads, deals, and follow-ups."
-                : "Set up your account and business workspace in under a minute."}
-            </p>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={mode}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={POPOVER_TRANSITION}
+              className="space-y-2.5"
             >
-              {error}
-            </div>
-          )}
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
+                {mode === "signin"
+                  ? "Sign in to SalesPilot"
+                  : "Create your workspace"}
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {mode === "signin"
+                  ? "Enter your workspace credentials to manage leads, deals, and follow-ups."
+                  : "Enter your work email and we'll pre-fill your name and workspace automatically."}
+              </p>
+            </motion.div>
+          </AnimatePresence>
+
+          <AnimatePresence initial={false}>
+            {error && (
+              <motion.div
+                key="auth-error"
+                role="alert"
+                initial={{ opacity: 0, y: -6, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: "auto" }}
+                exit={{ opacity: 0, y: -4, height: 0 }}
+                transition={POPOVER_TRANSITION}
+                className="overflow-hidden"
+              >
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                  {error}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <form onSubmit={handleSubmit} className="space-y-5" noValidate>
-            {mode === "signup" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label
-                    htmlFor="auth-full-name"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Full name
-                  </label>
-                  <input
-                    id="auth-full-name"
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Thabo Mokoena"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label
-                    htmlFor="auth-workspace"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Workspace name
-                  </label>
-                  <input
-                    id="auth-workspace"
-                    type="text"
-                    required
-                    value={workspace}
-                    onChange={(e) => setWorkspace(e.target.value)}
-                    placeholder="Northstar Group"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-
             <div className="space-y-2">
               <label
                 htmlFor="auth-email"
@@ -188,25 +220,108 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
               </label>
               <input
                 id="auth-email"
+                name="email"
                 type="email"
+                inputMode="email"
+                autoComplete="email"
                 required
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => handleEmailChange(e.target.value)}
+                onBlur={() => setEmail((v) => formatEmailInput(v))}
                 placeholder="you@company.co.za"
                 className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
               />
             </div>
 
+            <AnimatePresence initial={false}>
+              {mode === "signup" && (
+                <motion.div
+                  key="signup-fields"
+                  initial={{ opacity: 0, height: 0, y: -4 }}
+                  animate={{ opacity: 1, height: "auto", y: 0 }}
+                  exit={{ opacity: 0, height: 0, y: -4 }}
+                  transition={VIEW_TRANSITION}
+                  className="overflow-hidden"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-0.5">
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="auth-full-name"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Full name
+                      </label>
+                      <input
+                        id="auth-full-name"
+                        name="name"
+                        type="text"
+                        autoComplete="name"
+                        required
+                        value={fullName}
+                        onChange={(e) => {
+                          setFullNameTouched(true);
+                          setFullName(e.target.value);
+                        }}
+                        onBlur={() =>
+                          setFullName((v) => toSmartTitleCase(v))
+                        }
+                        placeholder="Thabo Mokoena"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <label
+                        htmlFor="auth-workspace"
+                        className="block text-xs font-semibold text-slate-700"
+                      >
+                        Workspace name
+                      </label>
+                      <input
+                        id="auth-workspace"
+                        name="organization"
+                        type="text"
+                        autoComplete="organization"
+                        required
+                        value={workspace}
+                        onChange={(e) => {
+                          setWorkspaceTouched(true);
+                          setWorkspace(e.target.value);
+                        }}
+                        onBlur={() =>
+                          setWorkspace((v) => toSmartTitleCase(v))
+                        }
+                        placeholder="Northstar Group"
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             <div className="space-y-2">
-              <label
-                htmlFor="auth-password"
-                className="block text-xs font-semibold text-slate-700"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="auth-password"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
               <input
                 id="auth-password"
-                type="password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={
+                  mode === "signin" ? "current-password" : "new-password"
+                }
                 required
                 minLength={6}
                 value={password}
@@ -234,8 +349,18 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
             <button
               type="button"
               onClick={() => {
-                setMode(mode === "signin" ? "signup" : "signin");
+                const nextMode = mode === "signin" ? "signup" : "signin";
+                setMode(nextMode);
                 setError("");
+                if (nextMode === "signup" && email) {
+                  const derived = deriveProfileFromEmail(email);
+                  if (!fullNameTouched && derived.contactSuggestion) {
+                    setFullName(derived.contactSuggestion);
+                  }
+                  if (!workspaceTouched && derived.businessSuggestion) {
+                    setWorkspace(derived.businessSuggestion);
+                  }
+                }
               }}
               className="font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
             >
@@ -260,7 +385,7 @@ export function AuthScreen({ onAuthenticated, onEnterDemo }: AuthScreenProps) {
               Open guest demo
             </button>
           </div>
-        </div>
+        </motion.div>
       </section>
     </main>
   );
